@@ -20,6 +20,8 @@ Hermes model assignment edits only the model/provider configuration with a backu
 
 The desktop app is preferred when opening Harness. The configured source tree and Node are used only for a source-install web launcher. Session/config schemas are external interfaces and may change. The app verifies exact titles and rejects duplicate titles before using Accessibility to navigate. This permission is optional and only needed for that feature.
 
+The controller uses the desktop profile at `profiles/desktop/cordis.patch.yml` when the desktop app is installed, or the web profile for source installations. Existing legacy `settings.yaml` installations remain supported. Only the matching profile can restore its saved default. Duplicate, disabled or overlapping home-level model entries block editing. Assignment backs up the original file and checks the saved configuration. YAML formatting and comments may change. Existing sessions may keep their own model.
+
 ## TensorFold command adapter
 
 The optional command at `tensorfold.command` must support `status`, `start`, `stop`. `status` must print a JSON object. A representative **contract example**, not a benchmark result:

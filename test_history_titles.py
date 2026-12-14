@@ -18,5 +18,28 @@ class TitleTests(unittest.TestCase):
  def test_multiple_requests_in_one_native_session_keep_the_title(self):
   self.hermes(self.home/'.hermes/state.db','Real title')
   rows=[dict(request_origin='Hermes',session_id='session-1',request_host=socket.gethostname(),attribution_status='exact',request_id='completion-'+str(i)) for i in range(4)]
-  with patch('runtime_config.settings',return_value={'remote':{'enabled':False}}):attach_titles(rows,self.home)
+  attach_titles(rows,self.home)
   self.assertEqual([r.get('task_title') for r in rows],['Real title']*4)
+ def test_custom_root_and_host_routing(self):
+  import runtime_config
+  cfg=runtime_config.settings()
+  cfg['paths']['hermes_home']=str(self.home/'custom')
+  cfg['remote'].update(enabled=True,expected_hostname='remote.local')
+  self.hermes(self.home/'custom/state.db','Local')
+  rows=[dict(request_origin='Hermes',session_id='session-1',request_host=socket.gethostname(),attribution_status='exact')]
+  with patch('runtime_config.settings',return_value=cfg),patch('subprocess.run') as run:
+   attach_titles(rows,self.home)
+   run.assert_not_called()
+   self.assertEqual(rows[0]['task_title'],'Local')
+   rows.extend([{**rows[0],'request_host':'remote.local','session_id':'session-2'},{**rows[0],'request_host':'other.local'}])
+   run.return_value.returncode=0
+   run.return_value.stdout=json.dumps(dict(host='remote.local',titles=[dict(host='remote.local',origin='Hermes',session_id='session-2',title='Remote')]))
+   attach_titles(rows,self.home)
+   self.assertEqual(json.loads(run.call_args.kwargs['input']),[dict(origin='Hermes',session_id='session-2')])
+   self.assertEqual([x['task_title'] for x in rows],['Local','Remote',None])
+ def test_linked_profile_and_invalid_dsh_metadata_are_ignored(self):
+  self.hermes(self.home/'outside/state.db','Outside')
+  p=self.home/'.hermes/profiles';p.mkdir(parents=True)
+  (p/'linked').symlink_to(self.home/'outside')
+  q=self.home/'.dsh/storages/session_projcache/sessions/session-1.json';q.parent.mkdir(parents=True);q.write_text('{"record":null}')
+  self.assertEqual(local_titles([dict(origin=a,session_id='session-1') for a in ('DSH','Hermes')],self.home),[])

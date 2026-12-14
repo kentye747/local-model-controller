@@ -37,15 +37,21 @@ def hermes_rows(sessions,models,routes=None):
 
 def hermes_activity(home,models):
     # Discover only the existing bundled backend; never start Hermes or trust an arbitrary port.
-    ports=[]
+    ports=[];gateways=set()
     for p in psutil.process_iter(['pid','cmdline','exe']):
         try:
             args=p.info.get('cmdline') or []
-            if not any('hermes_cli.main' in a for a in args) or not any(a in ('serve','web') for a in args):continue
             if not str(p.info.get('exe') or '').startswith(HERMES_APP):continue
+            if not any('hermes_cli.main' in a for a in args):continue
+            if 'gateway' in args:gateways.add(p.info['pid'])
+            if not any(a in ('serve','web') for a in args):continue
             ports.extend(c.laddr.port for c in p.net_connections(kind='tcp') if c.status=='LISTEN' and c.laddr.ip=='127.0.0.1')
         except (psutil.Error,OSError):continue
-    if not ports:return [],'Hermes 未打开或实时接口不可读'
+    if not ports:
+        if gateways and agent_home(home,'hermes')==home/'.hermes':
+            from mini_probe import idle_gateway_pid
+            if idle_gateway_pid(home) in gateways:return [],''
+        return [],'Hermes 未打开或实时接口不可读'
     import websocket
     op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for port in ports[:2]:
@@ -213,6 +219,9 @@ def attach(models,home):
             m['activity_state']='live' if any(a['confidence']=='live' for a in matches) else 'unknown'
             m['activity_note']=('有请求，调用方未确认' if unknown.get(m['id']) else '') if m['id'] in native else '；'.join(notes)
         elif m.get('busy') is True:m['activity_state']='unknown';m['activity_note']='有请求，调用方未确认'
+        elif m.get('busy') is False and m.get('native_requests')==[]:
+            # A verified idle engine says nothing about task discovery on other hosts.
+            m.update(activity_state='idle',activity_note='模型当前无请求',activity_diagnostic='；'.join(notes))
         elif notes:m['activity_state']='unknown';m['activity_note']='；'.join(notes)
         elif m.get('busy') is None:m['activity_state']='unknown';m['activity_note']='调用状态暂不可读'
         else:m['activity_state']='idle';m['activity_note']='暂无进行中的 Agent 任务'

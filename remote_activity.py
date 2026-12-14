@@ -86,10 +86,11 @@ def direct_rows(data,models,forwards,now):
 
 def map_snapshot(data, models, tunnel, now, forwards=None):
     if (data.get('schema') != 1 or data.get('host') != EXPECTED_HOST
-            or not isinstance(data.get('generated_at'),(int,float))
-            or not 0 <= now-data['generated_at'] <= 8):
+            or type(data.get('generated_at')) not in (int,float)
+            # Allow subsecond clock skew, never extend the eight-second stale limit.
+            or not -.5 <= now-data['generated_at'] <= 8):
         return [],'mini 活动来源已过期或主机未确认'
-    direct=direct_rows(data,models,forwards or [],now)
+    direct=direct_rows(data,models,forwards or [],max(now,data['generated_at']))
     if data.get('note'):return (direct,'') if direct else ([],data['note'])
     g = data.get('gateway') or {}
     if (not GATEWAY_SHA or not tunnel or g.get('base_url') != 'http://127.0.0.1:19440/v1'

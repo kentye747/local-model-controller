@@ -1,17 +1,24 @@
-# 2.5.1
-
-- Attribute completed requests using native completion/task identity instead of model or time proximity.
-- Add loopback-only Hermes and DSH request identity adapters and a pinned llama.cpp b11840 metadata instrumentation patch.
-- Resolve exact native task titles for display on local and configured remote hosts without retaining conversation content in usage history.
-- Preserve unknown/conflicting attribution, legacy counters and existing configuration.
-
 # Changelog
+
+## 2.5.3
+
+- Give the manual response check a bounded 128-token budget and request non-thinking mode on llama.cpp. Only a final OK passes.
+- Recognize the DeepSeek Harness desktop process and native configuration, preserve profile-specific restore points and refresh model selectors.
+- Match task titles on the originating host, respect custom metadata directories and tolerate up to 500 ms of positive clock skew. Show verified engine idle state separately from probe warnings.
+- Protect releases when engine activity is incomplete, prevent ambiguous LM Studio identity matches and reject unknown or oversized loads before idle eviction.
 
 ## 2.5.2
 
 - Show current llama.cpp callers from native completion IDs, including default Hermes CLI calls and concurrent remote sessions. Caller identity no longer depends on process flags when native request metadata is available.
 - Keep unlabelled/conflicting active requests unknown, and remove completed requests from current activity. Task tooltips include the common completion ID.
 - Extend the optional pinned b11840 instrumentation with metadata-only active slot identities. Idle slots never expose the previous request as current.
+
+## 2.5.1
+
+- Attribute completed requests using native completion/task identity instead of model or time proximity.
+- Add loopback-only Hermes and DSH request identity adapters and a pinned llama.cpp b11840 metadata instrumentation patch.
+- Resolve exact native task titles for display on local and configured remote hosts without retaining conversation content in usage history.
+- Preserve unknown/conflicting attribution, legacy counters and existing configuration.
 
 ## 2.5.0-preview.1 — 2026-10-28
 

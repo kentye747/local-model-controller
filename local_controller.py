@@ -9,7 +9,8 @@ PAYLOAD = pathlib.Path(PATHS['hermes_app'])/'Contents/Resources/agent-payload'
 if not os.environ.get('LMC_DISABLE_HERMES'):
     sys.path.insert(0,str(PAYLOAD/'hermes-agent'))
     sys.path.append(str(HOME/'.hermes/hermes-agent'))
-import psutil, yaml
+import psutil, yaml, copy
+from dsh_profile import Profile
 ROOT = DATA_DIR
 TF_CONFIG = CONFIG['tensorfold']
 TF = pathlib.Path(TF_CONFIG['command']).expanduser()
@@ -143,7 +144,10 @@ def llama_snapshot():
             if value in ('loaded','ready'):
                 try:
                     slots=request(root[0],'/slots?'+urllib.parse.urlencode({'model':m['id']}),root[1])
-                    busy=any(s.get('is_processing') for s in slots)
+                    if not isinstance(slots,list) or not slots or len(slots)>128 or not all(
+                            isinstance(s,dict) and type(s.get('is_processing')) is bool for s in slots):
+                        raise ValueError("Invalid slot status")
+                    busy=any(s['is_processing'] for s in slots)
                     from live_requests import current_requests
                     live=current_requests(slots)
                 except Exception: pass
@@ -206,8 +210,10 @@ def models_snapshot(tf,llama,lm):
     owns=bool(tf.get('pid'))
     if h and (h.get('model')!=TF_ID or not owns): m.update(state='foreign',state_text='端口被其他服务占用',can_load=False)
     elif h and h.get('status')=='ok' and not h.get('warming'):
-        live=h.get('live',{}); busy=(live.get('connections',0)+live.get('waiting',0))>0
-        m.update(state='ready',state_text='使用中' if busy else '已就绪',busy=busy,can_load=False,can_release=not busy,memory_bytes=h.get('memory',{}).get('active'),memory_kind='运行时报告')
+        live=h.get('live')
+        counts=[live.get(k) for k in ('connections','waiting')] if isinstance(live,dict) else [None]
+        busy=any(x>0 for x in counts) if all(type(x) is int and x>=0 for x in counts) else None
+        m.update(state='ready',state_text='使用中' if busy else '已就绪',busy=busy,can_load=False,can_release=busy is False,memory_bytes=h.get('memory',{}).get('active'),memory_kind='运行时报告')
     elif owns or tf.get('launchd'): m.update(state='loading',state_text='加载中',can_load=False,can_release=True)
     elif tf.get('error'): m.update(state='unknown',state_text=tf['error'],can_load=False,busy=None)
     m['detail']=str(m['context']//1024)+'K 上下文'
@@ -223,13 +229,21 @@ def models_snapshot(tf,llama,lm):
         mid=item['id']; ready=item['value'] in ('loaded','ready'); loading=item['value']=='loading'
         m=compact_model('hermes:'+mid,mid,'Hermes · llama.cpp',mid,(llama['root'] or 'http://127.0.0.1:18434')+'/v1',CONFIG['llama']['context'],llama_load_budget(mid,item['weight']),item['vision'])
         m['native_requests']=item.get('native_requests')
-        unreadable=bool(llama.get('error') and llama['root'])
+        unreadable=bool(llama['root'] and (llama.get('error') or item['value'] not in ('loaded','ready','loading','unloaded','stopped')))
         m.update(state='unknown' if unreadable else 'ready' if ready else 'loading' if loading else 'stopped' if llama['root'] else 'offline',state_text='运行时状态未知' if unreadable else ('使用中' if item['busy'] else '已就绪') if ready else '加载中' if loading else '未加载' if llama['root'] else '请先打开 Hermes',busy=item['busy'],can_load=bool(llama['root']) and not unreadable and not ready and not loading,can_release=ready and not unreadable and item['busy'] is False,memory_bytes=item['weight'] if ready else None,memory_kind='权重估算',detail=str(m['context']//1024)+'K 配置上下文')
         models.append(m)
     loaded=lm['models']
     seen=set()
     inventory=lm_inventory()
-    inventory.sort(key=lambda item:not any(x.get('modelKey')==item['modelKey'] or x.get('path')==item.get('path') for x in loaded))
+    def resident(item):
+        key=item['modelKey']
+        matches=[x for x in loaded if x.get('modelKey')==key]
+        if not matches:
+            matches=[x for x in loaded if not x.get('modelKey') and x.get('identifier')==key]
+        if not matches and item.get('path'):
+            matches=[x for x in loaded if x.get('path')==item['path'] and not x.get('modelKey')]
+        return matches
+    inventory.sort(key=lambda item:not resident(item))
     for item in inventory:
         # Different LM Studio aliases can refer to the same resource; prefer a single row.
         # Equal architecture, rounded size and quantization do not prove identical
@@ -238,9 +252,10 @@ def models_snapshot(tf,llama,lm):
         if identity in seen: continue
         seen.add(identity)
         key=item['modelKey']; mid=key
-        found=next((x for x in loaded if x.get('modelKey')==key or x.get('path')==item.get('path') or x.get('identifier')==key),None)
+        matches=resident(item)
+        found=matches[0] if len(matches)==1 else None
         if found: mid=found.get('identifier') or found.get('id') or key
-        m=compact_model('lmstudio:'+key,item.get('displayName',key),'LM Studio',mid,f"http://127.0.0.1:{lm.get('port',1234)}/v1",min(65536,item.get('maxContextLength',65536)),int(item.get('sizeBytes',0)*1.10+4*2**30),item.get('vision',False))
+        m=compact_model('lmstudio:'+key,item.get('displayName',key),'LM Studio',mid,f"http://127.0.0.1:{lm.get('port',1234)}/v1",min(65536,item.get('maxContextLength',65536)),int(item['sizeBytes']*1.10+4*2**30) if (item.get('sizeBytes') or 0)>0 else 0,item.get('vision',False))
         m['load_key']=key
         m.update(detail=f"{item.get('format','').upper()} · {item.get('quantization',{}).get('name','')} · {m['context']//1024}K 上下文")
         if found:
@@ -250,6 +265,8 @@ def models_snapshot(tf,llama,lm):
             activity=found.get('status');queued=found.get('queued')
             busy=(activity!='idle' or queued>0) if isinstance(activity,str) and isinstance(queued,int) else None
             m.update(state='ready' if api_ready else 'resident',state_text=('使用中' if busy else '已就绪') if api_ready else '已加载 · '+(lm.get('api_error') or 'API 未启动'),can_load=not api_ready and not lm.get('api_error'),can_release=busy is not True,busy=busy,memory_bytes=memory,memory_kind='运行时报告' if found.get('memoryUsageBytes') else '权重估算')
+        elif len(matches)>1:
+            m.update(state='unknown',state_text='多个已加载实例，无法唯一定位',can_load=False,busy=None)
         elif lm.get('error'):
             m.update(state='unknown',state_text=lm['error'],can_load=False,busy=None)
         models.append(m)
@@ -274,16 +291,40 @@ def agents_snapshot(models):
         agents.append({'id':'hermes','name':'Hermes','selection':match['id'] if match else '', 'current':match['name'] if match else (mid or '未配置'),'configured':bool(match),'note':'默认配置；已有会话请检查 Hermes 的模型菜单。','running':running,'can_restore':(ROOT/'hermes-last.json').exists()})
     except Exception: agents.append({'id':'hermes','name':'Hermes','selection':'','current':'配置读取失败','configured':False,'note':'请检查 Hermes 配置文件。','running':False,'can_restore':False})
     try:
-        c=read_yaml(DSH_HOME/'settings.yaml'); selected=c.get('agent-default-model',{})
+        profile=dsh_profile()
+        c=profile.config; selected=c.get('agent-default-model',{})
         provider=selected.get('provider'); mid=selected.get('model')
         profiles=c.get('llm-pi-ai',{}).get('providers',{})
         url=profiles.get(provider,{}).get('baseURL','')
-        match=next((m for m in models if m['model_id']==mid and m['base_url']==url),None)
-        agents.append({'id':'dsh','name':'DeepSeek Harness','selection':match['id'] if match else '', 'current':match['name'] if match else (mid or '尚未分配本地模型'),'configured':bool(match),'note':'设置作用于新会话；旧会话保留自己的模型。','running':dsh_running(),'can_restore':(ROOT/'dsh-last.json').exists()})
-    except Exception: agents.append({'id':'dsh','name':'DeepSeek Harness','selection':'','current':'配置读取失败','configured':False,'note':'请检查 settings.yaml。','running':False,'can_restore':False})
+        matches=[m for m in models if m['model_id']==mid and url and m['base_url'].rstrip('/')==url.rstrip('/')]
+        match=matches[0] if len(matches)==1 else None
+        agents.append({'id':'dsh','name':'DeepSeek Harness','selection':match['id'] if match else '', 'current':match['name'] if match else (mid or '尚未分配本地模型'),'configured':bool(match),'note':'设置作用于新会话；旧会话保留自己的模型。','running':dsh_running(),'can_restore':dsh_can_restore(profile)})
+    except Exception: agents.append({'id':'dsh','name':'DeepSeek Harness','selection':'','current':'配置读取失败','configured':False,'note':'请检查 DSH 配置或共享设置冲突。','running':dsh_running(),'can_restore':False})
     return agents
 
+def dsh_profile():
+    try:return Profile(DSH_HOME,pathlib.Path(PATHS['dsh_app']).is_dir())
+    except (OSError,ValueError,yaml.YAMLError):
+        raise RuntimeError('请检查 DSH 配置或共享设置冲突。') from None
+
+def dsh_can_restore(profile):
+    saved=read_json(ROOT/'dsh-last.json')
+    return isinstance(saved,dict) and 'selection' in saved and saved.get('source','legacy')==profile.source
+
+def encode_dsh(profile,config):
+    try:return profile.encode(config)
+    except (OSError,ValueError,yaml.YAMLError):
+        raise RuntimeError('DSH 配置已改变或无法安全保存，请刷新。') from None
+
 def dsh_running():
+    app=pathlib.Path(PATHS['dsh_app'])
+    if app.is_dir():
+        folder=str(app.resolve()/'Contents/MacOS')+'/'
+        if any((p.info.get('exe') or '').startswith(folder) for p in psutil.process_iter(['exe'])):
+            return True
+    return dsh_web_running()
+
+def dsh_web_running():
     state=read_json(ROOT/'dsh-process.json',{}) or {}
     try:
         p=psutil.Process(state.get('pid',-1))
@@ -359,7 +400,7 @@ def release(model, allow_unknown=False):
         for _ in range(60):
             current=llama_snapshot()
             item=next((x for x in current['models'] if x['id']==model['model_id']),None)
-            if item and item['value'] not in ('loaded','ready','unloading'): break
+            if item and item['value'] in ('unloaded','stopped'): break
             time.sleep(.3)
         else: raise RuntimeError('已发送释放请求，但模型仍未卸载，请稍后刷新。')
 
@@ -373,12 +414,17 @@ def load(key):
         if now['state']!='ready': raise RuntimeError('API 服务已请求启动，但模型身份尚未核验通过。请刷新。')
         return {'message':'LM Studio 推理 API 已启动，现有模型未重复加载。'}
     prefs=preferences()
+    if m['estimated_bytes']<=0:raise RuntimeError('无法估算加载内存；请配置模型大小后再加载。')
+    if prefs['evict_idle'] and m['estimated_bytes']>s['memory']['total']*prefs['memory_limit']/100:
+        raise RuntimeError('模型大小已超过加载保护上限，没有释放其他模型。')
     if prefs['evict_idle']:
         others=[x for x in s['models'] if x['id']!=key and x['state'] in ('ready','resident')]
         # Check ALL before mutating any, so a busy model cannot cause partial eviction.
-        if any(x['busy'] is not False for x in others): raise RuntimeError('其他模型正在使用，或无法确认是否空闲。请稍后加载；没有释放任何模型。')
+        if any(x['busy'] is not False or not x['can_release'] for x in others): raise RuntimeError('其他模型正在使用，或无法确认是否空闲。请稍后加载；没有释放任何模型。')
         for other in others: release(other)
         s,m=find_model(key)
+        if m['state']=='ready':return {'message':'模型已经就绪。'}
+        if not m['can_load'] or m['state']=='resident':raise RuntimeError('模型目前不能加载：'+m['state_text'])
     budget=s['memory']['total']*prefs['memory_limit']/100-s['memory']['used']
     if m['estimated_bytes']<=0:raise RuntimeError('无法估算加载内存；请配置模型大小后再加载。')
     if m['estimated_bytes']>budget:
@@ -437,9 +483,10 @@ def set_env(name,value):
     atomic(path,text)
 
 def assign_dsh(model):
-    path=DSH_HOME/'settings.yaml'
-    before=read_yaml(path)
-    config=json.loads(json.dumps(before))
+    profile=dsh_profile()
+    path=profile.path
+    before=profile.config
+    config=copy.deepcopy(before)
     route='local-controller-'+model['id'].split(':')[0]
     env_name='LOCAL_CONTROLLER_NO_KEY'
     if model['id'].startswith('hermes:'):
@@ -447,17 +494,17 @@ def assign_dsh(model):
         if not root: raise RuntimeError('请先打开 Hermes 本地运行时。')
         base=root[0]+'/v1'; env_name='LOCAL_CONTROLLER_HERMES_KEY'; secret=root[1]
     else: base=model['base_url']; secret='local-only'
-    backup(path,'dsh')
-    save_json(ROOT/'dsh-last.json',{'selection':before.get('agent-default-model')})
-    set_env(env_name,secret)
     providers=config.setdefault('llm-pi-ai',{}).setdefault('providers',{})
     catalog={entry['id']:entry for entry in providers.get(route,{}).get('models',[]) if isinstance(entry,dict) and entry.get('id')}
     catalog[model['model_id']]={'id':model['model_id'],'name':model['name'],'contextWindow':model['context'],'maxTokens':4096,'input':['text','image'] if model['vision'] else ['text'],'reasoningEfforts':False}
-    providers[route]={'displayName':model['engine']+' · 本机','apiKeyEnv':env_name,'api':'openai-completions','baseURL':base,'compat':{'supportsDeveloperRole':False,'maxTokensField':'max_tokens','supportsStore':False},'models':list(catalog.values())}
-    config['agent-default-model']={'provider':route,'model':model['model_id']}
-    atomic(path,yaml.safe_dump(config,allow_unicode=True,sort_keys=False))
-    after=read_yaml(path)
-    assert after['agent-default-model']==config['agent-default-model'],'Harness 配置回读失败'
+    providers[route]={**providers.get(route,{}),'displayName':model['engine']+' · 本机','apiKeyEnv':env_name,'api':'openai-completions','baseURL':base,'compat':{'supportsDeveloperRole':False,'maxTokensField':'max_tokens','supportsStore':False},'models':list(catalog.values())}
+    config.setdefault('agent-default-model',{}).update(provider=route,model=model['model_id'])
+    text=encode_dsh(profile,config)
+    backup(path,'dsh')
+    save_json(ROOT/'dsh-last.json',{'source':profile.source,'selection':before.get('agent-default-model')})
+    set_env(env_name,secret)
+    atomic(path,text)
+    if dsh_profile().config!=config:raise RuntimeError('Harness 配置回读失败')
 
 def restore(agent):
     if agent=='hermes':
@@ -470,10 +517,15 @@ def restore(agent):
     elif agent=='dsh':
         previous=read_json(ROOT/'dsh-last.json')
         if previous is None: raise RuntimeError('没有上次配置。')
-        path=DSH_HOME/'settings.yaml'; config=read_yaml(path);backup(path,'dsh-restore')
+        profile=dsh_profile()
+        if not dsh_can_restore(profile):raise RuntimeError('没有上次配置。')
+        path=profile.path;config=copy.deepcopy(profile.config)
         if previous['selection'] is None: config.pop('agent-default-model',None)
         else: config['agent-default-model']=previous['selection']
-        atomic(path,yaml.safe_dump(config,allow_unicode=True,sort_keys=False))
+        text=encode_dsh(profile,config)
+        backup(path,'dsh-restore')
+        atomic(path,text)
+        if dsh_profile().config!=config:raise RuntimeError('Harness 配置回读失败')
     else: raise RuntimeError('未知 Agent。')
     return {'message':'已恢复该 Agent 上一次的默认模型配置。'}
 
@@ -482,7 +534,7 @@ def open_agent(agent):
     if agent!='dsh': raise RuntimeError('未知 Agent。')
     if pathlib.Path(PATHS['dsh_app']).exists():
         run(['/usr/bin/open',PATHS['dsh_app']]);return {'message':'DeepSeek Harness 已打开。'}
-    if not dsh_running():
+    if not dsh_web_running():
         with socket.socket() as sock:
             if sock.connect_ex(('127.0.0.1',3080))==0: raise RuntimeError('3080 端口已有其他服务，本次没有启动或替换它。')
         ROOT.mkdir(parents=True,exist_ok=True)
@@ -514,9 +566,15 @@ def test_model(key):
     _,m=find_model(key)
     if m['state']!='ready' or m['busy'] is True: raise RuntimeError('请先加载模型，并等待当前请求结束。')
     root=managed() if key.startswith('hermes:') else None
+    if key.startswith('hermes:') and (not root or m['busy'] is not False or
+            root[0].rstrip('/')+'/v1'!=m['base_url'].rstrip('/')):
+        raise RuntimeError('请先加载模型，并等待当前请求结束。')
     key_value=root[1] if root else ''
     base=root[0] if root else m['base_url'].removesuffix('/v1')
-    result=request(base,'/v1/chat/completions',key_value,{'model':m['model_id'],'messages':[{'role':'user','content':'只回复 OK'}],'max_tokens':16,'temperature':0},timeout=60)
+    payload={'model':m['model_id'],'messages':[{'role':'user','content':'只回复 OK'}],
+             'max_tokens':128,'temperature':0}
+    if root:payload['chat_template_kwargs']={'enable_thinking':False}
+    result=request(base,'/v1/chat/completions',key_value,payload,timeout=60)
     message=result['choices'][0]['message']
     answer=(message.get('content') or '').strip()
     if not answer:

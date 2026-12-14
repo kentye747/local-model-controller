@@ -122,6 +122,7 @@ struct LocalModel: Decodable, Identifiable {
     let speedLabel: String
     let activities: [ModelActivity]
     let activityState, activityNote: String
+    let activityDiagnostic: String?
     var color: Color { state == "ready" ? (busy == true ? .orange : .green) : state == "loading" ? .orange : state == "foreign" || state == "unknown" ? .red : .secondary }
 }
 struct AgentRoute: Decodable, Identifiable {
@@ -202,10 +203,16 @@ func gib(_ bytes: Double) -> String { String(format:"%.1f GiB", bytes / 1_073_74
         do {
             let bytes=try await Task.detached { try Self.bridge(["status"]) }.value
             let next=try Self.decoder().decode(Dashboard.self,from:bytes)
+            let previous=dashboard
             dashboard=next
             statusFresh=true
             syncTelemetry(enabled:next.preferences.monitorSpeeds)
-            for a in next.agents where choices[a.id] == nil { choices[a.id]=a.selection }
+            for a in next.agents {
+                let old=previous?.agents.first(where:{$0.id==a.id})?.selection
+                if choices[a.id] == nil || choices[a.id] == old || !next.models.contains(where:{$0.id==choices[a.id]}) {
+                    choices[a.id]=a.selection
+                }
+            }
             if !initialized { limit=next.preferences.memoryLimit;evict=next.preferences.evictIdle;monitor=next.preferences.monitorSpeeds;initialized=true }
             if tab==3 {await loadHistory()}
         } catch { statusFresh=false;self.error=error.localizedDescription }
@@ -476,8 +483,13 @@ struct MainView: View {
                 if !m.activityNote.isEmpty { Text(L(m.activityNote)).font(.system(size:11)).foregroundStyle(.secondary) }
             }
         } else {
-            Label(L(m.activityNote),systemImage:m.activityState == "unknown" ? "questionmark.circle" : "checkmark.circle")
-                .font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            HStack(spacing:5) {
+                Label(L(m.activityNote),systemImage:m.activityState == "unknown" ? "questionmark.circle" : "checkmark.circle")
+                    .fixedSize(horizontal:false,vertical:true)
+                if let note=m.activityDiagnostic, !note.isEmpty {
+                    Image(systemName:"info.circle").help(L(note)).accessibilityLabel(L(note))
+                }
+            }.font(.system(size:12)).foregroundStyle(.secondary)
         }
     }
     private func taskHelp(_ a:ModelActivity) -> String {
@@ -526,7 +538,7 @@ struct MainView: View {
                     }
                     HStack(alignment:.firstTextBaseline) {
                         Text(L("当前默认")).font(.system(size:12)).foregroundStyle(.secondary).frame(width:66,alignment:.leading)
-                        Text(L(a.current)).font(.system(size:13,weight:.medium)).textSelection(.enabled)
+                        Text(a.configured ? a.current : L(a.current)).font(.system(size:13,weight:.medium)).textSelection(.enabled)
                         if let m=d.models.first(where:{$0.id==a.selection}) { Text(m.state=="ready" ? L("可使用") : L("需要先加载")).font(.system(size:11)).foregroundStyle(m.state=="ready" ? Color.green : Color.orange) }
                         Spacer()
                     }

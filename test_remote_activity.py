@@ -24,3 +24,12 @@ class RemoteTests(unittest.TestCase):
         with patch.dict(r.REMOTE,enabled=True),patch.object(r,'forward_routes',return_value=[]),patch.object(r.subprocess,'run',side_effect=subprocess.TimeoutExpired('ssh',5)):
             rows,note=r.remote_activity(pathlib.Path('/unused'),models())
         self.assertEqual(rows,[]);self.assertIn('未沿用旧任务',note)
+
+    def test_subsecond_skew_never_accepts_stale_data_or_expired_lease(self):
+        data=sample();data['generated_at']=101.15
+        self.assertEqual(len(r.map_snapshot(data,models(),False,101,[route()])[0]),1)
+        data['direct_sessions'][0]['lease_expires_at']=101.1
+        self.assertEqual(r.map_snapshot(data,models(),False,101,[route()])[0],[])
+        for stamp in (101.501,92.99,True):
+            data=sample();data['generated_at']=stamp
+            self.assertFalse(r.map_snapshot(data,models(),False,101,[route()])[0])
