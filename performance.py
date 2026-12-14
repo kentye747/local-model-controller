@@ -27,9 +27,19 @@ def prometheus(text):
         if len(fields)>=2:
             try: values[fields[0].split('{',1)[0]]=float(fields[1])
             except ValueError: pass
+    # Some servers reset the rate gauges on a scrape. The totals cover the
+    # same engine lifetime and exclude idle time, even between requests.
+    def average(tokens,seconds):
+        n=positive(values.get('llamacpp:'+tokens))
+        t=positive(values.get('llamacpp:'+seconds))
+        return positive(n/t) if n and t else None
+    inp=average('prompt_tokens_total','prompt_seconds_total')
+    out=average('tokens_predicted_total','tokens_predicted_seconds_total')
+    if inp is not None or out is not None:
+        return {'input':inp,'output':out,'label':'引擎累计均速'}
     return {'input':positive(values.get('llamacpp:prompt_tokens_seconds')),
             'output':positive(values.get('llamacpp:predicted_tokens_seconds')),
-            'label':'引擎累计均速'}
+            'label':'引擎报告速度'}
 
 def lm_log(text):
     """Read only structured completed prediction metrics, attributed to exact model ID."""

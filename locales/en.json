@@ -413,5 +413,7 @@
   "模型大小已超过加载保护上限，没有释放其他模型。": "The model exceeds the memory limit. No other models were released.",
   "多个已加载实例，无法唯一定位": "Multiple loaded instances. Cannot identify a unique target.",
   "模型当前无请求": "No active model requests",
-  "mini 活动来源或路由暂不可检验": "Remote activity source or route could not be verified"
+  "mini 活动来源或路由暂不可检验": "Remote activity source or route could not be verified",
+  "引擎报告速度": "Engine-reported rate",
+  "mini 活动来源或路由暂不可核验": "Remote activity source or route could not be verified"
 }

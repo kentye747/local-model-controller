@@ -2,6 +2,7 @@
 
 ## 2.5.3
 
+- Derive engine-wide prompt and generation speeds from paired token and processing-time counters when recent rate gauges reset.
 - Give the manual response check a bounded 128-token budget and request non-thinking mode on llama.cpp. Only a final OK passes.
 - Recognize the DeepSeek Harness desktop process and native configuration, preserve profile-specific restore points and refresh model selectors.
 - Match task titles on the originating host, respect custom metadata directories and tolerate up to 500 ms of positive clock skew. Show verified engine idle state separately from probe warnings.

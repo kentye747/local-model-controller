@@ -145,3 +145,22 @@ class LifecycleSafetyTests(unittest.TestCase):
             for m['busy'],managed.return_value in [(None,('http://127.0.0.1:18080','')),(False,None),(False,('http://127.0.0.1:18081',''))]:
                 with self.assertRaises(RuntimeError):c.test_model(m['id'])
             self.assertEqual(send.call_count,1)
+
+class SpeedTests(unittest.TestCase):
+    def test_counter_averages_remain_visible_after_idle_scrapes(self):
+        from performance import prometheus
+        stats = """llamacpp:prompt_tokens_total 400
+llamacpp:prompt_seconds_total 0.5
+llamacpp:tokens_predicted_total 100
+llamacpp:tokens_predicted_seconds_total 2
+llamacpp:predicted_tokens_seconds 0
+llamacpp:prompt_tokens_seconds 0"""
+        result = prometheus(stats)
+        self.assertEqual((result['input'],result['output']),(800,50))
+        self.assertEqual(result,prometheus(stats.replace('predicted_tokens_seconds 0','predicted_tokens_seconds 90')))
+
+    def test_missing_counter_does_not_invent_rate(self):
+        from performance import prometheus
+        for v in ('0','NaN','-1','inf'):
+            result = prometheus('llamacpp:tokens_predicted_total 10\nllamacpp:tokens_predicted_seconds_total '+v)
+            self.assertIsNone(result['output'])
