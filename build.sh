@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 PYTHON="${LMC_BUILD_PYTHON:-.venv/bin/python}"
 APP="dist/Local Model Controller.app"
-VERSION="2.5.3"
+VERSION="2.5.4"
 ARCH="$(uname -m)"
 if [[ "$ARCH" != arm64 && "$ARCH" != x86_64 ]]; then echo 'macOS arm64 or x86_64 is required.'; exit 1; fi
 "$PYTHON" scripts/prepare_build.py
@@ -22,7 +22,7 @@ iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 "$PYTHON" - "$APP" "$VERSION" <<'PY'
 import pathlib,plistlib,sys
 p=pathlib.Path(sys.argv[1])/'Contents/Info.plist'
-p.write_bytes(plistlib.dumps({'CFBundleExecutable':'LocalModelControl','CFBundleIdentifier':'io.github.kentye747.local-model-controller','CFBundleName':'Local Model Controller','CFBundleDisplayName':'Local Model Controller','CFBundlePackageType':'APPL','CFBundleShortVersionString':sys.argv[2],'CFBundleVersion':'17','CFBundleIconFile':'AppIcon','CFBundleDevelopmentRegion':'en','CFBundleLocalizations':[row['id'] for row in __import__('json').loads(pathlib.Path('locales/languages.json').read_text())],'LSMinimumSystemVersion':'13.0','NSHighResolutionCapable':True,'NSPrincipalClass':'NSApplication'}))
+p.write_bytes(plistlib.dumps({'CFBundleExecutable':'LocalModelControl','CFBundleIdentifier':'io.github.kentye747.local-model-controller','CFBundleName':'Local Model Controller','CFBundleDisplayName':'Local Model Controller','CFBundlePackageType':'APPL','CFBundleShortVersionString':sys.argv[2],'CFBundleVersion':'18','CFBundleIconFile':'AppIcon','CFBundleDevelopmentRegion':'en','CFBundleLocalizations':[row['id'] for row in __import__('json').loads(pathlib.Path('locales/languages.json').read_text())],'LSMinimumSystemVersion':'13.0','NSHighResolutionCapable':True,'NSPrincipalClass':'NSApplication'}))
 PY
 codesign --force --deep --sign "${LMC_SIGN_IDENTITY:--}" "$APP"
 codesign --verify --deep --strict "$APP"

@@ -213,6 +213,14 @@ def attach(models,home):
     native,unknown=native_activities(models,home)
     for m in models:
         matches=native.get(m['id'],[{k:v for k,v in a.items() if k!='model_key'} for a in activities if a['model_key']==m['id']])
+        # An exact native session can recover its missing display title from
+        # the same remote agent/session. Never infer a missing caller this way.
+        for row in native.get(m['id'],[]):
+            if row.get('host')!='mini' or row.get('title')!=row.get('session_id'):continue
+            candidates=[a for a in activities if a.get('host')=='mini' and a.get('model_key')==m['id']
+                        and a.get('agent')==row['agent'] and a.get('session_id')==row['session_id']
+                        and a.get('confidence')=='live' and a.get('title')]
+            if len(candidates)==1:row['title']=candidates[0]['title']
         m['activities']=matches
         if m['state'] in ('stopped','offline'):m['activity_state']='unloaded';m['activity_note']='模型未加载'
         elif matches:

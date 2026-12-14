@@ -415,5 +415,6 @@
   "模型当前无请求": "No active model requests",
   "mini 活动来源或路由暂不可检验": "Remote activity source or route could not be verified",
   "引擎报告速度": "Engine-reported rate",
-  "mini 活动来源或路由暂不可核验": "Remote activity source or route could not be verified"
+  "mini 活动来源或路由暂不可核验": "Remote activity source or route could not be verified",
+  "mini 原生活动会话，存在多个请求候选": "Multiple remote sessions may be using this model"
 }

@@ -65,6 +65,7 @@ def direct_rows(data,models,forwards,now):
             if s.get('agent')!='Hermes' or not s.get('request_connected') or not s.get('owner_pid'):continue
             if not s.get('process_started_at',now+1)<=s.get('lease_acquired_at',0)<=now+2:continue
             if not s.get('lease_expires_at',0)>now:continue
+            if not s.get('model_id') or not s.get('session_id') or not isinstance(s.get('title'),str):continue
             m=target(url.port,s.get('model_id'))
             if not m:continue
             found.append({'model_key':m['id'],'agent':'Hermes · mini','session_id':s['session_id'],
@@ -93,6 +94,8 @@ def map_snapshot(data, models, tunnel, now, forwards=None):
     direct=direct_rows(data,models,forwards or [],max(now,data['generated_at']))
     if data.get('note'):return (direct,'') if direct else ([],data['note'])
     g = data.get('gateway') or {}
+    if not GATEWAY_SHA and not g:
+        return direct,('' if direct else data.get('direct_note',''))
     if (not GATEWAY_SHA or not tunnel or g.get('base_url') != 'http://127.0.0.1:19440/v1'
             or g.get('upstream_base') != 'http://127.0.0.1:19434/v1'
             or g.get('source_sha256') != GATEWAY_SHA or g.get('release') != GATEWAY_SHA[:12]):
@@ -102,7 +105,10 @@ def map_snapshot(data, models, tunnel, now, forwards=None):
     if len(candidates) != 1:return (direct,'') if direct else ([], 'mini 目标模型暂未匹配')
     # The gateway can fall back to a model on mini. A configured Studio route
     # alone is not evidence that this request actually reached Studio.
-    if not g.get('active') or not g.get('upstream_active'):return direct,('' if direct else data.get('direct_note',''))
+    if (not g.get('active') or not g.get('upstream_active') or candidates[0].get('busy') is not True
+            or not any(x.get('remote_port')==19434 and x.get('local_port')==18434 and x.get('connected')
+                       for x in (forwards or []))):
+        return direct,('' if direct else data.get('direct_note',''))
     found=[]
     for s in data.get('sessions',[]):
         if s.get('base_url') != g['base_url'] or s.get('model_id') != g['model_id']:continue
@@ -114,11 +120,13 @@ def map_snapshot(data, models, tunnel, now, forwards=None):
             'confidence':'live','host':'mini','can_open':False})
     # A DSH process may own several active sessions. Its TCP socket cannot
     # distinguish those sessions; retain all real candidates and state this.
-    if len(found)>1:
-        for row in found:
+    combined=direct+found
+    if found and sum(x['model_key']==candidates[0]['id'] for x in combined)>1:
+        for row in combined:
+            if row['model_key']!=candidates[0]['id']:continue
             row.update(confidence='uncertain',phase='活动会话 · 请求归属待细分',
-                       source='mini 原生活动会话；同进程并发请求尚无逐会话标识')
-    return direct+found,''
+                       source='mini 原生活动会话，存在多个请求候选')
+    return combined,''
 
 def remote_activity(home, models):
     if not REMOTE['enabled']:return [],''

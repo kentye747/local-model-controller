@@ -41,6 +41,8 @@ Remote monitoring uses an existing SSH alias, existing reverse forwards and a me
 3. The remote Python must have standard-library support for the script; no extra dependency is required. Existing SSH forwarding commands must target the configured alias and local loopback destinations.
 4. The controller validates fresh host identity, active SSH destination, exact model ID, valid native turn lease and process start time. Named Hermes profiles are included. A native `active-work` reply can exclude idle keep-alive connections.
 
+For upgrades, also replace the standalone remote probe with this release’s `mini_probe.py` if you use the generic probe. Updating the app does not deploy files to another computer. Keep custom gateway adapters separate. The reader uses macOS libproc to verify both ends of a loopback TCP connection and the SSH listener executable. It rejects unrecognized socket layouts. A direct-only setup needs no gateway hash. The active title can also come from a verified matching model, remote host, agent and session when the native title reader is unavailable. Missing or conflicting request identities stay unknown.
+
 The supplied probe returns direct Hermes metadata only. `remote.gateway_sha256` is an advanced validation field for a separately maintained probe that also reports compatible gateway metadata; leave it empty for the generic probe. No gateway implementation or private integration is included. Remote conversations are display-only; they are not opened on another Mac automatically.
 
 ## History

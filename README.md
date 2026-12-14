@@ -19,7 +19,7 @@ Fresh-profile interface, with no model, task or history data.
 
 The preview includes its Python runtime. End users do not need Terminal or a separate Python installation. Source builds require Xcode Command Line Tools and Python 3.12 or newer.
 
-**Preview status:** this is an initial open-source preview, locally tested on an Apple silicon Mac. The downloadable build is ad-hoc signed and **not Apple notarized**; macOS may block it. Use only macOS's normal, user-approved opening flow in System Settings if available. Do not disable Gatekeeper. See [installation and limitations](docs/installation.md). Intel source builds are possible but are not claimed to be locally verified binary releases.
+**Preview status:** this is an open-source preview, locally tested on an Apple silicon Mac. The downloadable build is ad-hoc signed and **not Apple notarized**; macOS may block it. Use only macOS's normal, user-approved opening flow in System Settings if available. Do not disable Gatekeeper. See [installation and limitations](docs/installation.md). Intel source builds are possible but are not claimed to be locally verified binary releases.
 
 ## What it does
 

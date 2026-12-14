@@ -171,14 +171,6 @@ class NativeAttributionTests(unittest.TestCase):
             rows,clients=p.native_lease_rows(h,{18434},100,lambda home,pid:1,lambda port:{42})
             self.assertEqual(rows,[]);self.assertNotIn('不能冒认的标题',json.dumps(clients))
 
-    def test_macos_sshd_process_title_is_not_mistaken_for_executable_path(self):
-        with patch.object(p,'socket_pids',side_effect=[{60897},{60897,67353}]),patch.object(p,'run',return_value='p60897\nftxt\nn/usr/libexec/sshd-session\n'):
-            self.assertEqual(p.direct_connections(18434),{67353})
-
-    def test_a_process_named_sshd_without_system_executable_is_rejected(self):
-        with patch.object(p,'socket_pids',return_value={42}),patch.object(p,'run',return_value='sshd-session: example-user\nn/tmp/sshd-session\n'):
-            self.assertEqual(p.direct_connections(18434),set())
-
     def test_cli_optional_flags_do_not_drop_valid_caller(self):
         proc=SimpleNamespace(info=dict(pid=9,exe='/Applications/Hermes.app/python',cmdline=['python','chat','--provider','llamacpp','--model','flash']),
             net_connections=lambda **kw:[SimpleNamespace(raddr=SimpleNamespace(ip='127.0.0.1',port=18434),status='ESTABLISHED')])

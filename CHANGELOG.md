@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.4 — 2026-12-14
+
+- Restore remote activity reads without system-wide open-file scans. Check the SSH executable, loopback socket pair and active model before displaying remote candidates.
+- Recover a missing remote task title only for the same verified session. Keep ambiguous calls uncertain and clear completed activity.
+- Support direct-only monitoring without a gateway warning. Remote probe users should update the standalone script as well as the app.
+
 ## 2.5.3
 
 - Derive engine-wide prompt and generation speeds from paired token and processing-time counters when recent rate gauges reset.

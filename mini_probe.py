@@ -23,12 +23,112 @@ def run(args, timeout=.6):
                        env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LC_ALL':'C'})
     return p.stdout if p.returncode == 0 else ''
 
-def socket_pids(port,state):
-    raw=run(['/usr/sbin/lsof','-w','-nP','-Fp','-iTCP:'+str(port),'-sTCP:'+state])
-    return {int(x) for x in re.findall(r'^p(\d+)$',raw,re.M)}
+# Darwin libproc, using the 64-bit layouts in sys/proc_info.h. Reject unknown
+# layouts rather than applying offsets to a different ABI. The probe only
+# reads process metadata and loopback endpoints, never connection payloads.
+class DarwinConnections:
+    SSH = {'/usr/libexec/sshd-session', '/usr/sbin/sshd'}
+    DSH = '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness'
+
+    def __init__(self, ports):
+        import ctypes as c
+        self.lib = c.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+        self.listeners = {}
+        self.links = set()
+        self.paths = {}
+        ids = (c.c_int * 16384)()
+        count = self.lib.proc_listpids(4, os.getuid(), ids, c.sizeof(ids))  # PROC_UID_ONLY
+        if not 0 < count < c.sizeof(ids) or count % 4:
+            raise OSError('Process list unavailable')
+        for pid in ids[:count//4]:
+            if pid <= 0: continue
+            path = self.executable(pid)
+            if not path: continue
+            if (path not in self.SSH and path != self.DSH and
+                    not pathlib.Path(path).name.lower().startswith('python') and
+                    not path.startswith(('/Applications/Hermes.app/', str(pathlib.Path.home()/'.hermes/tools')+'/'))):
+                continue
+            self.paths[pid] = path
+            for fd in self.descriptors(pid, 2):  # PROX_FDTYPE_SOCKET
+                buf = c.create_string_buffer(4096)
+                size = self.lib.proc_pidfdinfo(pid, fd, 3, buf, len(buf))
+                if size <= 0: continue  # descriptor closed during enumeration
+                row = self.endpoint(buf.raw[:size])
+                if not row: continue
+                local, peer, state = row
+                if state == 1 and local in ports:
+                    self.listeners.setdefault(local, set()).add(pid)
+                elif state == 4 and (peer in ports or local in ports):
+                    self.links.add((pid, local, peer))
+
+    def executable(self, pid):
+        import ctypes as c
+        buf = c.create_string_buffer(4096)
+        if self.lib.proc_pidpath(pid, buf, len(buf)) <= 0: return ''
+        return os.fsdecode(buf.value)
+
+    def descriptors(self, pid, kind):
+        import ctypes as c, struct
+        buf = c.create_string_buffer(8 * 16384)
+        size = self.lib.proc_pidinfo(pid, 1, 0, buf, len(buf))  # PROC_PIDLISTFDS
+        if size <= 0: return []
+        if size >= len(buf) or size % 8: raise OSError('Incomplete descriptor list')
+        return [fd for fd, typ in struct.iter_unpack('=iI', buf.raw[:size]) if typ == kind]
+
+    @staticmethod
+    def endpoint(raw):
+        import struct
+        if len(raw) != 792: raise OSError('Unknown socket layout')
+        if struct.unpack_from('=i', raw, 256)[0] != 2: return None  # SOCKINFO_TCP
+        family = struct.unpack_from('=i', raw, 184)[0]
+        if family not in (socket.AF_INET, socket.AF_INET6): return None
+        state = struct.unpack_from('=i', raw, 344)[0]
+        if state not in (1, 4): return None
+        loop = socket.inet_pton(family, '127.0.0.1' if family == socket.AF_INET else '::1')
+        if raw[328-len(loop):328] != loop or (state == 4 and raw[312-len(loop):312] != loop):
+            return None
+        return struct.unpack_from('!H', raw, 268)[0], struct.unpack_from('!H', raw, 264)[0], state
+
+    def has_forward(self, port):
+        owners = self.listeners.get(port, set())
+        if len(owners) != 1: return False
+        pid = next(iter(owners))
+        return self.paths.get(pid) in self.SSH and self.executable(pid) == self.paths[pid]
+
+    def clients(self, port, ssh=True):
+        owners = self.listeners.get(port, set())
+        if len(owners) != 1: return set()
+        owner = next(iter(owners))
+        if ssh and self.paths.get(owner) not in self.SSH: return set()
+        if self.executable(owner) != self.paths.get(owner): return set()
+        # A client-side socket alone cannot prove which process accepted it.
+        return {pid for pid, local, peer in self.links
+                if peer == port and pid != owner and (owner, port, local) in self.links
+                and self.executable(pid) == self.paths.get(pid)}
+
+    def lock_owner(self, path, candidates):
+        import ctypes as c, struct
+        try: info = path.lstat()
+        except FileNotFoundError: return None
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid(): return None
+        matches = set()
+        for pid in candidates:
+            if self.paths.get(pid) != self.DSH or self.executable(pid) != self.DSH: continue
+            for fd in self.descriptors(pid, 1):  # PROX_FDTYPE_VNODE
+                buf = c.create_string_buffer(512)
+                size = self.lib.proc_pidfdinfo(pid, fd, 1, buf, len(buf))
+                if size <= 0: continue
+                if size != 176: raise OSError('Unknown vnode layout')
+                if (struct.unpack_from('=I', buf, 24)[0] == info.st_dev and
+                        struct.unpack_from('=Q', buf, 32)[0] == info.st_ino):
+                    matches.add(pid)
+                    break
+        return next(iter(matches)) if len(matches) == 1 else None
+
 
 def hermes_process(home, pid):
     """Prove a local Hermes owner without returning argv or credentials."""
+    if type(pid) is not int or pid<=0:return None
     exe=run(['/bin/ps','-p',str(pid),'-o','comm=']).strip()
     roots=(str(home/'.hermes/tools')+'/', '/Applications/Hermes.app/')
     if not any(exe.startswith(root) for root in roots):return None
@@ -80,16 +180,17 @@ def native_lease_rows(home, ports, now, process_reader, connection_reader,idle_r
         return connections[port]
     errors=[]
     for profile,db in databases:
-        if not db.exists():continue
+        if db.is_symlink() or not db.is_file():continue
         try:
             with contextlib.closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=.15)) as conn:
                 conn.row_factory=sqlite3.Row
                 leases=conn.execute('SELECT conversation_id,holder,acquired_at,expires_at FROM session_turn_leases WHERE expires_at>? LIMIT 64',(now,)).fetchall()
                 for lease in leases:
-                    match=re.match(r'^pid=(\d+):',str(lease['holder'] or ''))
+                    match=re.search(r'(?:^|:)pid=(\d+)(?::|$)',str(lease['holder'] or ''))
                     if not match:continue
                     pid=int(match[1]);acquired=float(lease['acquired_at']);expires=float(lease['expires_at'])
                     if not all(math.isfinite(x) for x in (acquired,expires)) or not acquired<=now+2 or expires<=now:continue
+                    if pid<=0:continue
                     born=identity(pid)
                     if born is None or born>acquired:continue
                     # The lease's canonical conversation is the authority; never pick the
@@ -124,17 +225,6 @@ def native_lease_rows(home, ports, now, process_reader, connection_reader,idle_r
     if errors and not sessions and not clients:raise errors[0]
     return sessions,clients
 
-def direct_connections(port):
-    listeners=socket_pids(port,'LISTEN')
-    # macOS rewrites ps's comm to "sshd-session: user". Verify the actual
-    # mapped executable instead of treating that display name as a path.
-    def sshd(pid):
-        files=run(['/usr/sbin/lsof','-w','-a','-p',str(pid),'-d','txt','-Fn'])
-        return any(line in ('n/usr/libexec/sshd-session','n/usr/sbin/sshd') for line in files.splitlines())
-    if not any(sshd(pid) for pid in listeners):
-        return set()
-    return socket_pids(port,'ESTABLISHED')-listeners
-
 def snapshot(home=None,direct_ports=None):
     home=home or pathlib.Path.home()
     result={'schema':1,'host':socket.gethostname(),'generated_at':time.time(),'sessions':[],
@@ -142,10 +232,13 @@ def snapshot(home=None,direct_ports=None):
     result.update(direct_sessions=[],direct_clients=[],direct_note='')
     ports=set(direct_ports if direct_ports is not None else (18434,18080))
     try:
-        rows,clients=native_lease_rows(home,ports,time.time(),hermes_process,direct_connections,
+        net=DarwinConnections(ports)
+        if not any(net.has_forward(port) for port in ports):
+            raise OSError('No verified forward')
+        rows,clients=native_lease_rows(home,ports,time.time(),hermes_process,net.clients,
                                       idle_reader=lambda:idle_gateway_pid(home))
         result.update(direct_sessions=rows,direct_clients=clients)
-    except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,subprocess.TimeoutExpired):
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,sqlite3.Error,subprocess.TimeoutExpired):
         result['direct_note']='mini Hermes 会话租约暂不可读'
     result['generated_at']=time.time()
     return result

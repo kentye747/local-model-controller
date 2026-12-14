@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.md) · [下载预览版](https://github.com/kentye747/local-model-controller/releases)
 
-一个原生 macOS 小工具：查看本地模型是否加载、正在被哪个 Agent 使用、内存占用，以及已结束请求的 token 用量与速度。
+这个原生 macOS 小工具可以查看本地模型是否加载、正在被哪个 Agent 使用、内存占用，以及已结束请求的 token 用量与速度。
 
 SwiftUI 原生界面，本地 Python 桥接。不需要账号或云服务，不上传提示词和回复。
 
@@ -19,7 +19,7 @@ SwiftUI 原生界面，本地 Python 桥接。不需要账号或云服务，不�
 
 安装包自带 Python，日常使用无需终端。源码构建需要 Xcode 命令行工具和 Python 3.12 或更新版本。
 
-**这是首个开源预览版。** 下载包在 Apple silicon Mac 上完成本地验证，使用临时签名，**未通过 Apple 公证**，macOS 可能阻止打开。需要时由本人使用系统提供的正常允许打开流程，不要关闭 Gatekeeper。Intel 可自行从源码构建，目前不声称已在 Intel 实机验收。
+**这是开源预览版。** 下载包在 Apple silicon Mac 上完成本地验证，使用临时签名，**未通过 Apple 公证**，macOS 可能阻止打开。需要时由本人使用系统提供的正常允许打开流程，不要关闭 Gatekeeper。Intel 可自行从源码构建，目前不声称已在 Intel 实机验收。
 
 ## 能做什么
 
